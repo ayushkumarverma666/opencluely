@@ -1,7 +1,7 @@
 const path = require("path");
 const fs = require("fs");
 const { fileURLToPath } = require("url");
-const { app, BrowserWindow, globalShortcut, session, ipcMain } = require("electron");
+const { app, BrowserWindow, globalShortcut, session, ipcMain, screen } = require("electron");
 
 // ── Resolve a stable .env location ──
 // In packaged builds process.cwd() is unstable and frequently read-only
@@ -107,12 +107,13 @@ const llmService = require("./src/services/llm.service");
 // Managers
 const windowManager = require("./src/managers/window.manager");
 const sessionManager = require("./src/managers/session.manager");
+const { promptLoader } = require("./prompt-loader");
 
 class ApplicationController {
   constructor() {
     this.isReady = false;
     this.starting = false;
-    this.activeSkill = "dsa";
+    this.activeSkill = "general";
   // Default to C++ so language is enforced from first run
   this.codingLanguage = "cpp";
     this.speechAvailable = false;
@@ -1028,25 +1029,20 @@ class ApplicationController {
   }
 
   navigateSkill(direction) {
-    const availableSkills = [
-      "dsa",
-    ];
+    const availableSkills = promptLoader.getAvailableSkills();
 
     const currentIndex = availableSkills.indexOf(this.activeSkill);
+    let newIndex;
     if (currentIndex === -1) {
-      logger.warn("Current skill not found in available skills", {
-        currentSkill: this.activeSkill,
-        availableSkills,
-      });
-      return;
-    }
-
-    // Calculate new index with wrapping
-    let newIndex = currentIndex + direction;
-    if (newIndex >= availableSkills.length) {
-      newIndex = 0; // Wrap to beginning
-    } else if (newIndex < 0) {
-      newIndex = availableSkills.length - 1; // Wrap to end
+      newIndex = 0;
+    } else {
+      // Calculate new index with wrapping
+      newIndex = currentIndex + direction;
+      if (newIndex >= availableSkills.length) {
+        newIndex = 0; // Wrap to beginning
+      } else if (newIndex < 0) {
+        newIndex = availableSkills.length - 1; // Wrap to end
+      }
     }
 
     const newSkill = availableSkills[newIndex];
@@ -1056,7 +1052,7 @@ class ApplicationController {
     sessionManager.setActiveSkill(newSkill);
 
     logger.info("Skill navigated via global shortcut", {
-      from: availableSkills[currentIndex],
+      from: currentIndex !== -1 ? availableSkills[currentIndex] : "unknown",
       to: newSkill,
       direction: direction > 0 ? "down" : "up",
     });
@@ -1074,9 +1070,15 @@ class ApplicationController {
     const startTime = Date.now();
 
     try {
-      windowManager.showLLMLoading();
+      // 1. Target the active display based on current cursor location
+      const cursorPoint = screen.getCursorScreenPoint();
+      const activeDisplay = screen.getDisplayNearestPoint(cursorPoint);
 
-  const capture = await captureService.captureAndProcess();
+      // 2. Capture the screen immediately BEFORE showing any loading UI so OpenCluely never obscures the question
+      const capture = await captureService.captureAndProcess({ displayId: activeDisplay.id });
+
+      // 3. Now show the loading state
+      windowManager.showLLMLoading();
 
       if (!capture.imageBuffer || !capture.imageBuffer.length) {
         windowManager.hideLLMResponse();
@@ -1087,7 +1089,7 @@ class ApplicationController {
       // Use image directly with LLM and active skill; do not send chat messages here
       const sessionHistory = sessionManager.getOptimizedHistory();
 
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = promptLoader.getSkillsRequiringProgrammingLanguage();
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       this._responseSeq = (this._responseSeq || 0) + 1;
@@ -1099,7 +1101,7 @@ class ApplicationController {
 
       const llmResult = await llmService.processImageWithSkillStream(
         capture.imageBuffer,
-        capture.mimeType || 'image/png',
+        capture.mimeType || 'image/jpeg',
         this.activeSkill,
         sessionHistory.recent,
         needsProgrammingLanguage ? this.codingLanguage : null,
@@ -1133,8 +1135,14 @@ class ApplicationController {
         duration: Date.now() - startTime,
       });
 
-      windowManager.hideLLMResponse();
       this.broadcastOCRError(error.message);
+      
+      // Display error message in the LLM response window instead of abruptly hiding
+      windowManager.showLLMResponse(`**Analysis failed:** ${error.message}\n\nPlease try again.`, {
+        skill: this.activeSkill,
+        error: true,
+        processingTime: Date.now() - startTime
+      });
       
       sessionManager.addConversationEvent({
         role: 'system',
@@ -1153,7 +1161,7 @@ class ApplicationController {
       sessionManager.addUserInput(text, 'llm_input');
 
       // Check if current skill needs programming language context
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = promptLoader.getSkillsRequiringProgrammingLanguage();
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       this._responseSeq = (this._responseSeq || 0) + 1;
@@ -1322,7 +1330,7 @@ class ApplicationController {
       });
 
       // Check if current skill needs programming language context
-      const skillsRequiringProgrammingLanguage = ['dsa'];
+      const skillsRequiringProgrammingLanguage = promptLoader.getSkillsRequiringProgrammingLanguage();
       const needsProgrammingLanguage = skillsRequiringProgrammingLanguage.includes(this.activeSkill);
 
       // Stream the answer progressively to the configured speech target.
@@ -1590,7 +1598,7 @@ class ApplicationController {
     // distinguish "unset" from "stale value from a previous load".
     return {
       codingLanguage: this.codingLanguage || "cpp",
-      activeSkill: this.activeSkill || "dsa",
+      activeSkill: this.activeSkill || "general",
       appIcon: this.appIcon || "terminal",
       selectedIcon: this.appIcon || "terminal",
       windowGap: windowManager.windowGap,

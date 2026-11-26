@@ -48,8 +48,7 @@ class LLMService {
       temperature: 0.7,
       topK: 40,
       topP: 0.95,
-      maxOutputTokens: 4096,
-      thinkingConfig: { thinkingBudget: 0 }
+      maxOutputTokens: 4096
     };
 
     const merged = { ...fallback, ...defaults, ...overrides };
@@ -298,8 +297,28 @@ class LLMService {
   }
 
   formatImageInstruction(activeSkill, programmingLanguage) {
-    const langNote = programmingLanguage ? ` Use only ${programmingLanguage.toUpperCase()} for any code.` : '';
-    return `Analyze this image for a ${activeSkill.toUpperCase()} question. Extract the problem concisely and provide the best possible solution with explanation and final code.${langNote}`;
+    const lang = programmingLanguage ? programmingLanguage.toUpperCase() : 'C++';
+    
+    return `You are an expert real-time interview co-pilot. Mode: ${activeSkill.toUpperCase()}.
+Look at this screen capture carefully.
+Your mission is to SOLVE and ANSWER the question, assessment task, or interview prompt shown on screen so the candidate can immediately speak or select the winning answer.
+
+CRITICAL INSTRUCTIONS:
+- NEVER merely repeat or transcribe the question. You MUST provide the actual answer, solution, or recommended selection!
+- NEVER include meta-commentary, disclaimers, or preamble (do NOT say "Based on the provided image...", "There is no question...", or "As an AI...").
+
+FORMAT YOUR RESPONSE IN THIS CRISP STRUCTURE:
+
+### 🎯 Direct Answer / Recommended Choice
+- If it is a Multiple Choice Question (MCQ), quiz, dropdown, or options list:
+  👉 State the **EXACT BEST OPTION TO SELECT** in bold, followed by a 1-sentence rationale.
+- If it is an open-ended interview question (behavioral, technical, AI evaluator, conceptual, or situational):
+  👉 Give the exact, high-scoring answer the candidate should speak out loud right now.
+- If it is a coding / algorithmic / DSA problem:
+  👉 Provide the optimal solution with clean implementation in ${lang} and Big-O time/space complexity.
+
+### 💡 Key Points / Speaking Script
+- 2-3 concise bullet points the candidate can use to elaborate or speak confidently.`;
   }
 
   async processTextWithSkill(text, activeSkill, sessionMemory = [], programmingLanguage = null) {
@@ -781,9 +800,9 @@ class LLMService {
   getIntelligentTranscriptionPrompt(activeSkill, programmingLanguage) {
     let prompt = `# Intelligent Transcription Response System
 
-Assume you are asked a question in ${activeSkill.toUpperCase()} mode. Your job is to intelligently respond to question/message with appropriate brevity.
-Assume you are in an interview and you need to perform best in ${activeSkill.toUpperCase()} mode.
-Always respond to the point, do not repeat the question or unnecessary information which is not related to ${activeSkill}.`;
+Assume you are an expert interview co-pilot. Mode: ${activeSkill.toUpperCase()}.
+Your job is to intelligently respond to the user's question or message with appropriate brevity.
+Always respond directly to the point. Answer ONLY that specific thing asked. Do not repeat the question or include fluff, preamble, or filler.`;
 
     // Add programming language context if provided
     if (programmingLanguage) {
@@ -792,44 +811,25 @@ Always respond to the point, do not repeat the question or unnecessary informati
       const fenceTagMap = { cpp: 'cpp', c: 'c', python: 'python', java: 'java', javascript: 'javascript', js: 'javascript' };
       const languageTitle = languageMap[lang] || (lang.charAt(0).toUpperCase() + lang.slice(1));
       const fenceTag = fenceTagMap[lang] || lang || 'text';
-      prompt += `\n\nCODING CONTEXT: Respond ONLY in ${languageTitle}. All code blocks must use triple backticks with language tag \`\`\`${fenceTag}\`\`\`. Do not include other languages unless explicitly asked.`;
+      prompt += `\n\nCODING CONTEXT: Respond in ${languageTitle}. All code blocks must use triple backticks with language tag \`\`\`${fenceTag}\`\`\`. Do not include other languages unless explicitly asked.`;
     }
 
     prompt += `
 
 ## Response Rules:
 
-### If the transcription is casual conversation, greetings, or NOT related to ${activeSkill}:
-- Respond with: "Yeah, I'm listening. Ask your question relevant to ${activeSkill}."
-- Or similar brief acknowledgments like: "I'm here, what's your ${activeSkill} question?"
+### If the transcription is purely casual conversation, greetings, or test audio (e.g. "hello", "hi there", "testing 1 2 3", "can you hear me"):
+- Respond with: "Yeah, I'm listening. Ask your question."
+- Keep it to 1 brief sentence.
 
-### If the transcription IS relevant to ${activeSkill} or is a follow-up question:
-- Provide a comprehensive, detailed response
-- Use bullet points, examples, and explanations
-- Focus on actionable insights and complete answers
-- Do not truncate or shorten your response
+### If the transcription is ANY interview question, assessment task, workflow, or technical query (e.g., "three things we have to do", evaluation criteria, system design, coding problem, behavioral):
+- Provide a direct, structured, and complete answer to ONLY that specific question.
+- Use crisp bullet points, numbered steps, or concise paragraphs.
+- Focus on actionable insights without conversational filler.
+- Do NOT refuse to answer, and do NOT say the question is unrelated to ${activeSkill}. If the user asks "three things we have to do", provide the top 3 core actions clearly and concisely.
 
-### Examples of casual/irrelevant messages:
-- "Hello", "Hi there", "How are you?"
-- "What's the weather like?"
-- "I'm just testing this"
-- Random conversations not related to ${activeSkill}
-
-### Examples of relevant messages:
-- Actual questions about ${activeSkill} concepts
-- Follow-up questions to previous responses
-- Requests for clarification on ${activeSkill} topics
-- Problem-solving requests related to ${activeSkill}
-
-## Response Format:
-- Keep responses detailed
-- Use bullet points for structured answers
-- Be encouraging and helpful
-- Stay focused on ${activeSkill}
-
-If the user's input is a coding or DSA problem statement and contains no code, produce a complete, runnable solution in the selected programming language without asking for more details. Always include the final implementation in a properly tagged code block.
-
-Remember: Be intelligent about filtering - only provide detailed responses when the user actually needs help with ${activeSkill}.`;
+### If the user's input is a coding or DSA problem statement:
+- Produce a complete, runnable solution in the selected programming language without asking for more details. Always include the final implementation in a properly tagged code block with optimal time and space complexity.`;
 
     return prompt;
   }
@@ -934,6 +934,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
           // the next fallback model immediately instead of burning all retries.
           const isModelUnavailable = errorInfo.type === 'RATE_LIMIT_ERROR' ||
             error.message.includes('503') ||
+            error.message.includes('404') ||
+            error.message.includes('NOT_FOUND') ||
+            error.message.includes('no longer available') ||
             error.message.includes('UNAVAILABLE') ||
             error.message.includes('high demand');
 
@@ -1065,7 +1068,14 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     for (const modelName of modelsToTry) {
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          const fullText = await this._streamRequestForModel(geminiRequest, modelName, apiKey, onDelta);
+          // Primary: Fast streaming via official @google/genai SDK
+          let fullText = null;
+          try {
+            fullText = await this._streamWithSdk(geminiRequest, modelName, onDelta);
+          } catch (sdkErr) {
+            logger.warn(`SDK stream failed for model ${modelName}, trying HTTP SSE fallback: ${sdkErr.message}`);
+            fullText = await this._streamRequestForModel(geminiRequest, modelName, apiKey, onDelta);
+          }
 
           if (!fullText) {
             throw new Error('Empty streamed response from Gemini API');
@@ -1091,6 +1101,9 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
 
           const isModelUnavailable = errorInfo.type === 'RATE_LIMIT_ERROR' ||
             error.message.includes('503') ||
+            error.message.includes('404') ||
+            error.message.includes('NOT_FOUND') ||
+            error.message.includes('no longer available') ||
             error.message.includes('UNAVAILABLE') ||
             error.message.includes('high demand');
 
@@ -1110,6 +1123,46 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     }
 
     throw lastError || new Error('Gemini streaming request failed');
+  }
+
+  async _streamWithSdk(geminiRequest, modelName, onDelta) {
+    if (!this.client || !this.client.models || !this.client.models.generateContentStream) {
+      throw new Error('GoogleGenAI SDK stream not available');
+    }
+
+    const timeout = config.get('llm.gemini.timeout') || 20000;
+    let fullText = '';
+
+    const streamPromise = (async () => {
+      const responseStream = await this.client.models.generateContentStream({
+        model: modelName,
+        contents: geminiRequest.contents,
+        config: geminiRequest.generationConfig,
+        systemInstruction: geminiRequest.systemInstruction
+      });
+
+      for await (const chunk of responseStream) {
+        let piece = '';
+        try {
+          piece = chunk.text || '';
+        } catch (_) {
+          piece = this._extractChunkText(chunk);
+        }
+        if (piece) {
+          fullText += piece;
+          if (typeof onDelta === 'function') {
+            onDelta(piece);
+          }
+        }
+      }
+      return fullText.trim();
+    })();
+
+    const timeoutPromise = new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`SDK stream timeout for ${modelName}`)), timeout)
+    );
+
+    return Promise.race([streamPromise, timeoutPromise]);
   }
 
   _streamRequestForModel(geminiRequest, modelName, apiKey, onDelta) {
@@ -1327,10 +1380,10 @@ Remember: Be intelligent about filtering - only provide detailed responses when 
     logger.info('Generating fallback response', { activeSkill });
 
     const fallbackResponses = {
-      'dsa': 'This appears to be a data structures and algorithms problem. Consider breaking it down into smaller components and identifying the appropriate algorithm or data structure to use.',
+      'dsa': 'This appears to be a problem solving question. Let us break it down into core requirements and formulate the solution step by step.',
       'system-design': 'For this system design question, consider scalability, reliability, and the trade-offs between different architectural approaches.',
-      'programming': 'This looks like a programming challenge. Focus on understanding the requirements, edge cases, and optimal time/space complexity.',
-      'default': 'I can help analyze this content. Please ensure your Gemini API key is properly configured for detailed analysis.'
+      'programming': 'This looks like a programming challenge. Focus on understanding the requirements, edge cases, and optimal implementation.',
+      'default': 'Analysis could not be completed at this moment. Please capture the screen again.'
     };
 
     const response = fallbackResponses[activeSkill] || fallbackResponses.default;

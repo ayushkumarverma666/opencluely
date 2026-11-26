@@ -40,18 +40,17 @@ class ConfigManager {
 
       llm: {
         gemini: {
-          model: 'gemini-3.1-flash-lite',
-          fallbackModels: ['gemini-2.5-flash-lite', 'gemini-3.5-flash'],
-          maxRetries: 3,
-          timeout: 30000,
-          fallbackEnabled: true,
-          enableFallbackMethod: true,
+          model: 'gemini-3.5-flash-lite',
+          fallbackModels: ['gemini-flash-lite-latest', 'gemini-3.8-flash', 'gemini-3.5-flash'],
+          maxRetries: 2,
+          timeout: 20000,
+          fallbackEnabled: false,
+          enableFallbackMethod: false,
           generation: {
             temperature: 0.7,
             topK: 32,
             topP: 0.9,
-            maxOutputTokens: 4096,
-            thinkingConfig: { thinkingBudget: 0 }
+            maxOutputTokens: 4096
           }
         }
       },

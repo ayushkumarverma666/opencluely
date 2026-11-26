@@ -44,15 +44,25 @@ class CaptureService {
         }
       }
 
-      const buffer = finalImage.toPNG();
+      // Optimize image for fast OCR / LLM vision:
+      // Downscale wide Retina captures so payload is ~150KB-250KB instead of 15MB
+      const size = finalImage.getSize();
+      if (size && size.width > 1600) {
+        const targetWidth = 1600;
+        const targetHeight = Math.round(size.height * (1600 / size.width));
+        finalImage = finalImage.resize({ width: targetWidth, height: targetHeight, quality: 'better' });
+      }
+
+      const buffer = finalImage.toJPEG(85);
       logger.logPerformance('Screenshot capture', startTime, {
         bytes: buffer.length,
-        dimensions: finalImage.getSize()
+        dimensions: finalImage.getSize(),
+        format: 'jpeg'
       });
 
       return {
         imageBuffer: buffer,
-        mimeType: 'image/png',
+        mimeType: 'image/jpeg',
         metadata: {
           timestamp: new Date().toISOString(),
           source: metadata,
@@ -66,24 +76,34 @@ class CaptureService {
 
   async captureScreenshot(options = {}) {
     const targetDisplay = this._getTargetDisplay(options.displayId);
-    const { width, height } = targetDisplay.size || { width: 1920, height: 1080 };
+    const scaleFactor = targetDisplay.scaleFactor || 1;
+    const captureWidth = Math.round((targetDisplay.size?.width || 1920) * scaleFactor);
+    const captureHeight = Math.round((targetDisplay.size?.height || 1080) * scaleFactor);
 
     const sources = await desktopCapturer.getSources({
       types: ['screen'],
-      thumbnailSize: { width, height }
+      thumbnailSize: { width: captureWidth, height: captureHeight }
     });
 
     if (sources.length === 0) {
       throw new Error('No screen sources available for capture');
     }
 
-    // Find source matching the target display by comparing sizes as heuristic
+    // Find source matching the target display by id/display_id or size
     let source = sources[0];
-    const match = sources.find(s => {
-      const size = s.thumbnail.getSize();
-      return size.width === width && size.height === height;
-    });
-    if (match) source = match;
+    const match = sources.find(s => 
+      String(s.display_id) === String(targetDisplay.id) ||
+      (s.id && s.id.includes(String(targetDisplay.id)))
+    );
+    if (match) {
+      source = match;
+    } else {
+      const sizeMatch = sources.find(s => {
+        const size = s.thumbnail.getSize();
+        return size.width === width && size.height === height;
+      });
+      if (sizeMatch) source = sizeMatch;
+    }
 
     const image = source.thumbnail;
     if (!image) throw new Error('Failed to capture screen thumbnail');
@@ -107,9 +127,16 @@ class CaptureService {
   _getTargetDisplay(displayId) {
     const all = screen.getAllDisplays();
     if (!all || all.length === 0) return screen.getPrimaryDisplay();
-    if (displayId == null) return screen.getPrimaryDisplay();
-    const found = all.find(d => d.id === displayId);
-    return found || screen.getPrimaryDisplay();
+    if (displayId != null) {
+      const found = all.find(d => String(d.id) === String(displayId));
+      if (found) return found;
+    }
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const nearest = screen.getDisplayNearestPoint(cursor);
+      if (nearest) return nearest;
+    } catch (_) {}
+    return screen.getPrimaryDisplay();
   }
 
   _isValidArea(area) {

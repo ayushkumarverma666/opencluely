@@ -730,46 +730,56 @@ class WindowManager {
     const mainWindow = this.windows.get('main');
     const llmWindow = this.windows.get('llmResponse');
     
-    if (!mainWindow || !llmWindow) return;
+    if (!mainWindow || !llmWindow || mainWindow.isDestroyed() || llmWindow.isDestroyed()) return;
     
-    const display = this.currentDisplay || screen.getPrimaryDisplay();
-    const { x: displayX, y: displayY, width: screenWidth, height: screenHeight } = display.workArea;
-    
+    const [mainX, mainY] = mainWindow.getPosition();
     const [mainWidth, mainHeight] = mainWindow.getSize();
     const [llmWidth, llmHeight] = llmWindow.getSize();
     
-    // Always position at the top of the screen with small margin
-    const topMargin = 20;
-    const startY = displayY + topMargin;
+    // Find the display containing mainWindow or nearest the cursor
+    let display = screen.getDisplayMatching(mainWindow.getBounds());
+    if (!display) {
+      try {
+        const cursor = screen.getCursorScreenPoint();
+        display = screen.getDisplayNearestPoint(cursor);
+      } catch (_) {}
+    }
+    if (!display) display = this.currentDisplay || screen.getPrimaryDisplay();
     
-    // Use the wider window for horizontal centering
-    const maxWidth = Math.max(mainWidth, llmWidth);
+    const { x: displayX, y: displayY, width: screenWidth, height: screenHeight } = display.workArea;
     
-    // Center horizontally on the display
-    const xPosition = displayX + Math.round((screenWidth - maxWidth) / 2);
+    // Check if mainWindow is offscreen or uninitialized
+    const isMainOffscreen = (
+      mainX < displayX - 200 ||
+      mainX > displayX + screenWidth + 200 ||
+      mainY < displayY - 100 ||
+      mainY > displayY + screenHeight
+    );
     
-    // Ensure windows don't go outside screen bounds horizontally
-    const adjustedMainX = Math.max(displayX, Math.min(displayX + screenWidth - mainWidth, xPosition));
-    const adjustedLlmX = Math.max(displayX, Math.min(displayX + screenWidth - llmWidth, xPosition));
+    let targetMainX = mainX;
+    let targetMainY = mainY;
     
-    // Position main window (top)
-    const mainX = adjustedMainX;
-    const mainY = startY;
-    mainWindow.setPosition(mainX, mainY);
+    if (isMainOffscreen) {
+      const maxWidth = Math.max(mainWidth, llmWidth);
+      targetMainX = displayX + Math.round((screenWidth - maxWidth) / 2);
+      targetMainY = displayY + 20;
+      mainWindow.setPosition(targetMainX, targetMainY);
+    }
     
-    // Position LLM response window below with gap
-    const llmX = adjustedLlmX;
-    const llmY = startY + mainHeight + this.windowGap;
+    // Center LLM response window directly below mainWindow
+    let llmX = targetMainX + Math.round((mainWidth - llmWidth) / 2);
+    // Clamp to screen bounds so it doesn't spill off the edge
+    llmX = Math.max(displayX + 10, Math.min(displayX + screenWidth - llmWidth - 10, llmX));
+    const llmY = targetMainY + mainHeight + this.windowGap;
+    
     llmWindow.setPosition(llmX, llmY);
     
-    // Update stored position (use main window position as reference)
-    this.boundWindowsPosition = { x: adjustedMainX, y: startY };
+    this.boundWindowsPosition = { x: targetMainX, y: targetMainY };
     
-    logger.debug('Positioned bound windows at top (column layout)', {
-      mainPosition: `${mainX},${mainY}`,
+    logger.debug('Positioned bound windows relative to main window', {
+      mainPosition: `${targetMainX},${targetMainY}`,
       llmPosition: `${llmX},${llmY}`,
       gap: this.windowGap,
-      topMargin: topMargin,
       display: display.id
     });
   }
@@ -826,19 +836,15 @@ class WindowManager {
   showOnCurrentDesktop(win) {
     if (!win || win.isDestroyed()) return;
 
-    const llmWin = this.windows.get('llmResponse');
-    const isLLM = llmWin && !llmWin.isDestroyed() && win.id === llmWin.id;
-
     if (process.platform === 'darwin') {
-      // macOS: prevent space switching and keep visibility stable
-      win.hide();
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      try {
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      } catch (_) {}
 
       const setMacOSAlwaysOnTop = () => {
-        if (win.isDestroyed()) return;
-        try {
-          win.setAlwaysOnTop(true, 'screen-saver', 2);
-        } catch {
+        if (!win || win.isDestroyed()) return;
+        try { win.setAlwaysOnTop(true, 'screen-saver', 2); }
+        catch {
           try { win.setAlwaysOnTop(true, 'pop-up-menu', 2); }
           catch { try { win.setAlwaysOnTop(true, 'floating', 2); }
           catch { win.setAlwaysOnTop(true); }}
@@ -846,35 +852,17 @@ class WindowManager {
       };
 
       setMacOSAlwaysOnTop();
-
-      setTimeout(() => {
-        if (win.isDestroyed()) return;
-        win.show();
-        win.focus();
-        setMacOSAlwaysOnTop();
-        setTimeout(() => { if (!win.isDestroyed()) setMacOSAlwaysOnTop(); }, 100);
-        // Keep LLM window visible across workspaces; others revert
-        setTimeout(() => {
-          if (win.isDestroyed()) return;
-          if (!isLLM) {
-            win.setVisibleOnAllWorkspaces(false);
-          }
-          setMacOSAlwaysOnTop();
-        }, 300);
-      }, 50);
+      if (!win.isVisible()) {
+        win.showInactive();
+      }
+      setMacOSAlwaysOnTop();
     } else {
       // Linux/Windows
-      win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (_) {}
       win.setAlwaysOnTop(true);
-      win.show();
-      win.focus();
-      setTimeout(() => {
-        if (win.isDestroyed()) return;
-        if (!isLLM) {
-          win.setVisibleOnAllWorkspaces(false);
-        }
-        win.setAlwaysOnTop(true);
-      }, 500);
+      if (!win.isVisible()) {
+        win.showInactive();
+      }
     }
 
     logger.debug('Showing window on current desktop with enhanced always-on-top', {
@@ -1594,7 +1582,6 @@ class WindowManager {
     
     if (!this.currentDisplay || activeDisplay.id !== this.currentDisplay.id) {
       this.currentDisplay = activeDisplay;
-      this.moveWindowsToActiveScreen();
       
       logger.debug('Active screen changed', {
         displayId: activeDisplay.id,

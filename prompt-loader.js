@@ -6,8 +6,8 @@ class PromptLoader {
     this.prompts = new Map();
     this.promptsLoaded = false;
     this.skillPromptSent = new Set();
-    // Focus only on DSA
-    this.skillsRequiringProgrammingLanguage = ['dsa'];
+    // Skills that can accept coding language injection
+    this.skillsRequiringProgrammingLanguage = ['general', 'dsa', 'ai', 'programming'];
   }
 
   /**
@@ -28,7 +28,6 @@ class PromptLoader {
       for (const file of files) {
         if (file.endsWith('.md')) {
           const skillName = path.basename(file, '.md');
-          if (skillName !== 'dsa') continue; // only keep DSA
           const filePath = path.join(promptsDir, file);
           const promptContent = fs.readFileSync(filePath, 'utf8');
           
@@ -328,6 +327,12 @@ STRICT REQUIREMENTS:
       'data-structures': 'dsa',
       'algorithms': 'dsa',
       'data-structures-algorithms': 'dsa',
+      'ai': 'ai',
+      'artificial-intelligence': 'ai',
+      'machine-learning': 'ai',
+      'ml': 'ai',
+      'evaluator': 'ai',
+      'general': 'general',
       'behavioral': 'behavioral',
       'behavioral-interview': 'behavioral',
       'behavior': 'behavioral',
@@ -368,7 +373,13 @@ STRICT REQUIREMENTS:
     if (!this.promptsLoaded) {
       this.loadPrompts();
     }
-    return ['dsa'];
+    const skills = Array.from(this.prompts.keys());
+    const preferredOrder = ['general', 'dsa', 'ai', 'programming'];
+    const ordered = preferredOrder.filter(s => skills.includes(s));
+    skills.forEach(s => {
+      if (!ordered.includes(s)) ordered.push(s);
+    });
+    return ordered.length > 0 ? ordered : ['general', 'dsa', 'ai', 'programming'];
   }
 
   /**

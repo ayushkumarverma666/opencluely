@@ -527,16 +527,59 @@
             if (window.electronAPI) {
                 console.log('[LLM-RESPONSE] Setting up IPC listeners...');
                 
+                let streamBuffer = '';
+                let currentStreamId = null;
+
                 // Set up show-loading event listener
                 window.electronAPI.onShowLoading(() => {
                     console.log('[LLM-RESPONSE] show-loading received');
+                    streamBuffer = '';
+                    currentStreamId = null;
                     showLoadingState();
                 });
+
+                // Listen for real-time streaming start
+                if (typeof window.electronAPI.onTranscriptionLlmResponseStart === 'function') {
+                    window.electronAPI.onTranscriptionLlmResponseStart(function() {
+                        let actualData = arguments.length >= 2 && arguments[1] ? arguments[1] : arguments[0];
+                        currentStreamId = actualData?.messageId || null;
+                        streamBuffer = '';
+                        console.log('[LLM-RESPONSE] Streaming started for:', currentStreamId);
+                    });
+                }
+
+                // Listen for real-time streaming chunks
+                if (typeof window.electronAPI.onTranscriptionLlmResponseChunk === 'function') {
+                    window.electronAPI.onTranscriptionLlmResponseChunk(function() {
+                        let actualData = arguments.length >= 2 && arguments[1] ? arguments[1] : arguments[0];
+                        const delta = actualData?.delta;
+                        if (!delta) return;
+
+                        streamBuffer += delta;
+                        hideLoadingState();
+
+                        const responseElement = document.getElementById('response-content');
+                        if (responseElement) {
+                            responseElement.classList.remove('hidden');
+                        }
+
+                        // Display streamed text live
+                        displayFullLayout(streamBuffer);
+
+                        // Auto-scroll to keep recent tokens visible
+                        const scrollContainer = document.querySelector('.full-content-inner');
+                        if (scrollContainer) {
+                            scrollContainer.scrollTop = scrollContainer.scrollHeight;
+                        }
+                    });
+                }
                 
-                // Listen for LLM response
+                // Listen for final LLM response
                 window.electronAPI.onDisplayLlmResponse(function() {
                     console.log('[LLM-RESPONSE] ===== display-llm-response received! =====');
                     console.log('[LLM-RESPONSE] arguments count:', arguments.length);
+                    streamBuffer = '';
+                    currentStreamId = null;
                     
                     try {
                         // Get the data - could be first or second argument

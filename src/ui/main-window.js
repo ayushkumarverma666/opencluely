@@ -10,7 +10,7 @@ class MainWindowUI {
     constructor() {
         this.isInteractive = false;
         this.isHidden = false;
-        this.currentSkill = 'dsa'; // Default, will be updated from settings
+        this.currentSkill = 'general'; // Default, will be updated from settings
         this.statusDot = null;
         this.skillIndicator = null;
         this.micButton = null;
@@ -25,7 +25,10 @@ class MainWindowUI {
         
         // Define available skills for navigation
         this.availableSkills = [
-            'dsa'
+            'general',
+            'dsa',
+            'ai',
+            'programming'
         ];
         
         this.init();
@@ -288,17 +291,10 @@ class MainWindowUI {
             }
         });
 
-        // Skill indicator click handler toggles DSA skill
+        // Skill indicator click handler cycles through available skills
         this.skillIndicator.addEventListener('click', () => {
             if (!this.isInteractive) return;
-            const newSkill = 'dsa';
-            if (window.electronAPI && window.electronAPI.updateActiveSkill) {
-                window.electronAPI.updateActiveSkill(newSkill).then(() => {
-                    this.handleSkillActivated(newSkill);
-                });
-            } else {
-                this.handleSkillActivated(newSkill);
-            }
+            this.navigateSkill(1);
         });
 
         // Check for required elements (settingsIndicator is optional)
@@ -519,12 +515,14 @@ class MainWindowUI {
     handleLLMResponse(data) {
         const skill = data.skill || data.metadata?.skill || 'General';
         const skillNames = {
+            'general': 'General',
             'dsa': 'DSA',
+            'ai': 'AI / Evaluator',
+            'programming': 'Programming',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
             'data-science': 'Data Science',
-            'programming': 'Programming',
             'devops': 'DevOps',
             'system-design': 'System Design',
             'negotiation': 'Negotiation'
@@ -758,12 +756,14 @@ class MainWindowUI {
 
     updateSkillIndicator() {
         const skillNames = {
+            'general': 'General',
             'dsa': 'DSA',
+            'ai': 'AI / Evaluator',
+            'programming': 'Programming',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
             'data-science': 'Data Science',
-            'programming': 'Programming',
             'devops': 'DevOps',
             'system-design': 'System Design',
             'negotiation': 'Negotiation'
@@ -794,8 +794,8 @@ class MainWindowUI {
             skillSpan.textContent = skillName;
                         
             const tooltip = this.isInteractive ? 
-                `${skillName} - Use ⌘↑/↓ to navigate skills` : 
-                `${skillName} - Enable interactive mode (Alt+A) to navigate`;
+                `${skillName} - Click or ⌘↑/↓ to cycle presets` : 
+                `${skillName} - Enable interactive mode (Alt+A) to switch preset`;
             this.skillIndicator.title = tooltip;
             
             // Add visual feedback for skill change
@@ -871,12 +871,14 @@ class MainWindowUI {
 
     showSkillChangeNotification(skill, direction) {
         const skillNames = {
+            'general': 'General',
             'dsa': 'DSA',
+            'ai': 'AI / Evaluator',
+            'programming': 'Programming',
             'behavioral': 'Behavioral', 
             'sales': 'Sales',
             'presentation': 'Presentation',
             'data-science': 'Data Science',
-            'programming': 'Programming',
             'devops': 'DevOps',
             'system-design': 'System Design',
             'negotiation': 'Negotiation'
